@@ -201,10 +201,16 @@ namespace ApiEjemplo.Controllers
             prestamo.monto_total = pagoRegularApro * prestamo.plazo_meses;
             prestamo.mora_diaria = Math.Round(pagoRegularApro * (prestamo.tasa_interes * 12m * 2m / 100m) / 360m, 2);
 
+            // MONEYPINE-FIX: pago fijo en todos los periodos, incluido el último;
+            // el capital absorbe el redondeo y el IVA queda exacto (ver AmortizacionService)
+            var repartoApro = AmortizacionService.CalcularPeriodos(
+                prestamo.monto, prestamo.plazo_meses, pagoRegularApro,
+                interesPorPagoApro, ivaPorPagoApro, ivaRateApro);
+
             var periodosList = new List<PeriodoAmortizacion>();
             for (int i = 1; i <= prestamo.plazo_meses; i++)
             {
-                bool esUltimo = i == prestamo.plazo_meses;
+                var r = repartoApro[i - 1];
 
                 DateTime fechaVencP = esMonthlyApro
                     ? fechaBase.AddMonths(i - 1)
@@ -213,42 +219,18 @@ namespace ApiEjemplo.Controllers
                     ? fechaBase.AddMonths(i - 2)
                     : fechaBase.AddDays((double)(i - 2) * freqDaysApro);
 
-                decimal capEste = esUltimo
-                    ? Math.Round(prestamo.monto - capitalPorPagoApro * (prestamo.plazo_meses - 1), 2)
-                    : capitalPorPagoApro;
-                decimal intEste = esUltimo
-                    ? Math.Round(interesTotalApro - interesPorPagoApro * (prestamo.plazo_meses - 1), 2)
-                    : interesPorPagoApro;
-                decimal ivaEste = esUltimo
-                    ? Math.Round(ivaTotalApro - ivaPorPagoApro * (prestamo.plazo_meses - 1), 2)
-                    : ivaPorPagoApro;
-                decimal rawTotal = capEste + intEste + ivaEste;
-                decimal pagoEste = rawTotal % 1 > 0.001m ? Math.Ceiling(rawTotal) : rawTotal;
-                decimal ceilDiff = pagoEste - rawTotal;
-                if (ceilDiff > 0)
-                {
-                    if      (ivaEste % 1 > 0.001m) ivaEste = Math.Round(ivaEste + ceilDiff, 2);
-                    else if (intEste % 1 > 0.001m) intEste = Math.Round(intEste + ceilDiff, 2);
-                    else                           capEste = Math.Round(capEste + ceilDiff, 2);
-                }
-
-                decimal capitalPendiente = prestamo.monto - capitalPorPagoApro * (i - 1);
-                decimal saldoFinal       = esUltimo
-                    ? 0m
-                    : Math.Max(0m, prestamo.monto - capitalPorPagoApro * i);
-
                 periodosList.Add(new PeriodoAmortizacion
                 {
                     prestamo_id       = prestamo.prestamo_id,
                     periodo           = i,
                     fecha_inicio      = fechaInicioP,
                     fecha_vencimiento = fechaVencP,
-                    capital_pendiente = capitalPendiente,
-                    abono_capital     = capEste,
-                    interes_normal    = intEste,
-                    interes_iva       = ivaEste,
-                    pago_pactado      = pagoEste,
-                    saldo_final       = saldoFinal,
+                    capital_pendiente = r.CapitalPendiente,
+                    abono_capital     = r.AbonoCapital,
+                    interes_normal    = r.Interes,
+                    interes_iva       = r.Iva,
+                    pago_pactado      = r.Pago,
+                    saldo_final       = r.SaldoFinal,
                     estado_pago       = 1,
                 });
             }
@@ -832,10 +814,15 @@ namespace ApiEjemplo.Controllers
 
             DateTime fechaBase = prestamo.fecha_creacion;
 
+            // MONEYPINE-FIX: mismo reparto con pago fijo que al aprobar (ver AmortizacionService)
+            var repartoGen = AmortizacionService.CalcularPeriodos(
+                prestamo.monto, prestamo.plazo_meses, pagoRegularGen,
+                interesPorPagoGen, ivaPorPagoGen, ivaRateGen);
+
             var periodosList = new List<PeriodoAmortizacion>();
             for (int i = 1; i <= prestamo.plazo_meses; i++)
             {
-                bool esUltimo = i == prestamo.plazo_meses;
+                var r = repartoGen[i - 1];
 
                 DateTime fechaInicioP = esMonthly
                     ? fechaBase.AddMonths(i - 1)
@@ -844,40 +831,18 @@ namespace ApiEjemplo.Controllers
                     ? fechaBase.AddMonths(i)
                     : fechaBase.AddDays((double)i * freqDays);
 
-                decimal capEste = esUltimo
-                    ? Math.Round(prestamo.monto - capitalPorPagoGen * (prestamo.plazo_meses - 1), 2)
-                    : capitalPorPagoGen;
-                decimal intEste = esUltimo
-                    ? Math.Round(interesTotalGen - interesPorPagoGen * (prestamo.plazo_meses - 1), 2)
-                    : interesPorPagoGen;
-                decimal ivaEste = esUltimo
-                    ? Math.Round(ivaTotalGen - ivaPorPagoGen * (prestamo.plazo_meses - 1), 2)
-                    : ivaPorPagoGen;
-                decimal rawTotal = capEste + intEste + ivaEste;
-                decimal pagoEste = rawTotal % 1 > 0.001m ? Math.Ceiling(rawTotal) : rawTotal;
-                decimal ceilDiff = pagoEste - rawTotal;
-                if (ceilDiff > 0)
-                {
-                    if      (ivaEste % 1 > 0.001m) ivaEste = Math.Round(ivaEste + ceilDiff, 2);
-                    else if (intEste % 1 > 0.001m) intEste = Math.Round(intEste + ceilDiff, 2);
-                    else                           capEste = Math.Round(capEste + ceilDiff, 2);
-                }
-
-                decimal capitalPendiente = prestamo.monto - capitalPorPagoGen * (i - 1);
-                decimal saldoFinal       = esUltimo ? 0m : Math.Max(0m, prestamo.monto - capitalPorPagoGen * i);
-
                 periodosList.Add(new PeriodoAmortizacion
                 {
                     prestamo_id       = prestamo.prestamo_id,
                     periodo           = i,
                     fecha_inicio      = fechaInicioP,
                     fecha_vencimiento = fechaVencP,
-                    capital_pendiente = capitalPendiente,
-                    abono_capital     = capEste,
-                    interes_normal    = intEste,
-                    interes_iva       = ivaEste,
-                    pago_pactado      = pagoEste,
-                    saldo_final       = saldoFinal,
+                    capital_pendiente = r.CapitalPendiente,
+                    abono_capital     = r.AbonoCapital,
+                    interes_normal    = r.Interes,
+                    interes_iva       = r.Iva,
+                    pago_pactado      = r.Pago,
+                    saldo_final       = r.SaldoFinal,
                     estado_pago       = 1,
                 });
             }
