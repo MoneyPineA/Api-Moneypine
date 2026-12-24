@@ -169,10 +169,16 @@ namespace ApiEjemplo.Controllers
             if (!usuarioExiste)
                 return BadRequest("El usuario asociado no existe");
 
+            // MONEYPINE-FIX: el alta descartaba colonia, CP, estado y municipio;
+            // solo se podían capturar después editando el cliente (PUT)
             var cliente = new Cliente
             {
                 usuario_id = dto.usuario_id,
                 direccion = dto.direccion,
+                colonia = dto.colonia,
+                cp = dto.cp,
+                estado_domicilio = dto.estado_domicilio,
+                municipio = dto.municipio,
                 fecha_nacimiento = dto.fecha_nacimiento,
                 curp = dto.curp,
                 rfc = dto.rfc
