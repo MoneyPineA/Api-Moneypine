@@ -310,6 +310,45 @@ namespace ApiEjemplo.Migrations
                     b.ToTable("cliente_anotacion");
                 });
 
+            modelBuilder.Entity("ApiEjemplo.Models.ClienteReferencia", b =>
+                {
+                    b.Property<int>("referencia_id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<int>("referencia_id"));
+
+                    b.Property<int>("cliente_id")
+                        .HasColumnType("int");
+
+                    b.Property<string>("domicilio")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
+                    b.Property<DateTime>("fecha_creacion")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("nombre")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)");
+
+                    b.Property<int>("prestamista_id")
+                        .HasColumnType("int");
+
+                    b.Property<string>("telefono")
+                        .HasMaxLength(30)
+                        .HasColumnType("varchar(30)");
+
+                    b.HasKey("referencia_id");
+
+                    b.HasIndex("cliente_id");
+
+                    b.HasIndex("prestamista_id");
+
+                    b.ToTable("cliente_referencia");
+                });
+
             modelBuilder.Entity("ApiEjemplo.Models.ConceptoSistema", b =>
                 {
                     b.Property<int>("id")
@@ -1806,6 +1845,23 @@ namespace ApiEjemplo.Migrations
                     b.Navigation("Cliente");
 
                     b.Navigation("Usuario");
+                });
+
+            modelBuilder.Entity("ApiEjemplo.Models.ClienteReferencia", b =>
+                {
+                    b.HasOne("ApiEjemplo.Models.Cliente", "Cliente")
+                        .WithMany()
+                        .HasForeignKey("cliente_id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("ApiEjemplo.Models.Prestamista", null)
+                        .WithMany()
+                        .HasForeignKey("prestamista_id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Cliente");
                 });
 
             modelBuilder.Entity("ApiEjemplo.Models.ConceptoSistema", b =>
