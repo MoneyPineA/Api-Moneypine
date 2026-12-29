@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -6,6 +7,7 @@ using ApiEjemplo.Models;
 using ApiEjemplo.DTOs.Cliente;
 using ApiEjemplo.Services;
 using ApiEjemplo.Enums;
+using ApiEjemplo.Helpers;
 
 namespace ApiEjemplo.Controllers
 {
@@ -169,19 +171,52 @@ namespace ApiEjemplo.Controllers
             if (!usuarioExiste)
                 return BadRequest("El usuario asociado no existe");
 
-            // MONEYPINE-FIX: el alta descartaba colonia, CP, estado y municipio;
-            // solo se podían capturar después editando el cliente (PUT)
+            // MONEYPINE-FIX: el alta guardaba solo unos cuantos campos y el resto
+            // había que volver a capturarlo editando el cliente (PUT)
             var cliente = new Cliente
             {
                 usuario_id = dto.usuario_id,
+                tipo_cliente = dto.tipo_cliente,
+                ruta_vinculacion = dto.ruta_vinculacion,
+                permitir_acceso_web = dto.permitir_acceso_web ?? false,
+
+                apellido_materno = dto.apellido_materno,
+                apellido_paterno = dto.apellido_paterno,
+                sexo = dto.sexo,
+                estado_civil = dto.estado_civil,
+                lugar_nacimiento = dto.lugar_nacimiento,
+                no_dependientes = dto.no_dependientes,
+                telefono_oficina = dto.telefono_oficina,
+                telefono_particular = dto.telefono_particular,
+                tel_celular = dto.tel_celular,
+
                 direccion = dto.direccion,
                 colonia = dto.colonia,
                 cp = dto.cp,
                 estado_domicilio = dto.estado_domicilio,
                 municipio = dto.municipio,
+                ciudad = dto.ciudad,
+                calle = dto.calle,
+                num_ext = dto.num_ext,
+                numero_int = dto.numero_int,
+                ref_calle1 = dto.ref_calle1,
+                ref_calle2 = dto.ref_calle2,
+                ref_adicional = dto.ref_adicional,
+                latitud = dto.latitud,
+                longitud = dto.longitud,
+
                 fecha_nacimiento = dto.fecha_nacimiento,
                 curp = dto.curp,
-                rfc = dto.rfc
+                rfc = dto.rfc,
+
+                empresa_nombre = dto.empresa_nombre,
+                empresa_rfc = dto.empresa_rfc,
+                empresa_correo = dto.empresa_correo,
+                empresa_telefono_oficina = dto.empresa_telefono_oficina,
+                empresa_telefono_particular = dto.empresa_telefono_particular,
+                empresa_telefono_celular = dto.empresa_telefono_celular,
+
+                fec_alta = TimeHelper.GetMexicoTime(),
             };
 
             _context.Clientes.Add(cliente);
@@ -424,11 +459,83 @@ namespace ApiEjemplo.Controllers
             await _context.SaveChangesAsync();
             return NoContent();
         }
+
+        // ============================
+        // GET: api/Cliente/{id}/referencias
+        // Referencias personales del cliente
+        // ============================
+        [HttpGet("{id}/referencias")]
+        public async Task<IActionResult> GetReferencias(int id)
+        {
+            var existe = await _context.Clientes.AnyAsync(c => c.cliente_id == id);
+            if (!existe)
+                return NotFound("Cliente no encontrado");
+
+            var referencias = await _context.ClienteReferencias
+                .Where(r => r.cliente_id == id)
+                .OrderBy(r => r.referencia_id)
+                .Select(r => new { r.referencia_id, r.nombre, r.telefono, r.domicilio })
+                .ToListAsync();
+
+            return Ok(referencias);
+        }
+
+        // ============================
+        // PUT: api/Cliente/{id}/referencias
+        // Reemplaza las referencias del cliente: el alta y la edición mandan
+        // siempre la lista completa. Las filas vacías se ignoran.
+        // ============================
+        private const int MaxReferencias = 3;
+
+        [HttpPut("{id}/referencias")]
+        public async Task<IActionResult> GuardarReferencias(int id, [FromBody] List<ReferenciaDTO> dto)
+        {
+            var existe = await _context.Clientes.AnyAsync(c => c.cliente_id == id);
+            if (!existe)
+                return NotFound("Cliente no encontrado");
+
+            static string? Limpio(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+            var nuevas = dto
+                .Select(r => new { nombre = Limpio(r.nombre), telefono = Limpio(r.telefono), domicilio = Limpio(r.domicilio) })
+                .Where(r => r.nombre != null || r.telefono != null || r.domicilio != null)
+                .ToList();
+
+            if (nuevas.Count > MaxReferencias)
+                return BadRequest($"Se permiten máximo {MaxReferencias} referencias");
+            if (nuevas.Any(r => r.nombre == null))
+                return BadRequest("Cada referencia necesita un nombre");
+
+            var actuales = await _context.ClienteReferencias.Where(r => r.cliente_id == id).ToListAsync();
+            _context.ClienteReferencias.RemoveRange(actuales);
+            _context.ClienteReferencias.AddRange(nuevas.Select(r => new ClienteReferencia
+            {
+                cliente_id = id,
+                nombre     = r.nombre!,
+                telefono   = r.telefono,
+                domicilio  = r.domicilio,
+            }));
+            await _context.SaveChangesAsync();
+
+            return NoContent();
+        }
     }
 
     public class AnotacionCreateDTO
     {
         public string anotacion { get; set; } = string.Empty;
         public string? origen { get; set; }
+    }
+
+    public class ReferenciaDTO
+    {
+        [MaxLength(150)]
+        public string? nombre { get; set; }
+
+        [MaxLength(30)]
+        public string? telefono { get; set; }
+
+        [MaxLength(300)]
+        public string? domicilio { get; set; }
     }
 }

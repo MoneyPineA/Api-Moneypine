@@ -81,6 +81,8 @@ namespace ApiEjemplo.Data
 
         // Anotaciones de cliente (pestaña Anotaciones del detalle)
         public DbSet<ClienteAnotacion>  ClienteAnotaciones { get; set; }
+        // Referencias personales del cliente (alta y detalle)
+        public DbSet<ClienteReferencia> ClienteReferencias { get; set; }
 
         // Formatos de documentos (plantillas oficiales, archivo en BLOB)
         public DbSet<FormatoDocumento>  FormatosDocumentos { get; set; }
@@ -116,6 +118,17 @@ namespace ApiEjemplo.Data
                       .WithMany()
                       .HasForeignKey(a => a.usuario_id)
                       .OnDelete(DeleteBehavior.Restrict);
+            });
+
+            // =======================
+            // CLIENTE_REFERENCIA
+            // =======================
+            modelBuilder.Entity<ClienteReferencia>(entity =>
+            {
+                entity.HasOne(r => r.Cliente)
+                      .WithMany()
+                      .HasForeignKey(r => r.cliente_id)
+                      .OnDelete(DeleteBehavior.Cascade);
             });
 
             // =======================
