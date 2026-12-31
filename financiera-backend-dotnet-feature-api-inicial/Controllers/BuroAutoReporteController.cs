@@ -165,7 +165,8 @@ namespace ApiEjemplo.Controllers
                               sexo              = bpc.c.sexo,
                               estado_civil      = bpc.c.estado_civil,
                               empresa_nombre    = bpc.c.empresa_nombre,
-                              calle             = string.IsNullOrEmpty(bpc.c.calle) ? bpc.c.direccion : bpc.c.calle,
+                              direccion         = bpc.c.direccion,
+                              calle             = bpc.c.calle,
                               colonia           = bpc.c.colonia,
                               municipio         = bpc.c.municipio,
                               ciudad            = bpc.c.ciudad,
@@ -174,6 +175,7 @@ namespace ApiEjemplo.Controllers
                               ruta_vinculacion  = bpc.c.ruta_vinculacion,
                               estado_domicilio  = bpc.c.estado_domicilio,
                               num_ext           = bpc.c.num_ext,
+                              numero_int        = bpc.c.numero_int,
                               // usuario
                               nombre_cliente    = u.nombre,
                               apellido_usuario  = u.apellido,
@@ -269,7 +271,9 @@ namespace ApiEjemplo.Controllers
                         x.sexo,
                         x.estado_civil,
                         x.empresa_nombre,
-                        x.calle,
+                        // MONEYPINE-FIX: la columna del buró es DIRECCIÓN_CALLE_NÚMERO; se manda el
+                        // mismo domicilio que el reporte manual y los contratos
+                        calle = DomicilioHelper.Resolver(x.direccion, x.calle, x.num_ext, x.numero_int).texto,
                         x.colonia,
                         x.municipio,
                         x.ciudad,

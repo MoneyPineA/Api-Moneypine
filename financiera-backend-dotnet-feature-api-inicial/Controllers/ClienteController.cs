@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using MySqlConnector;
 using ApiEjemplo.Data;
 using ApiEjemplo.Models;
 using ApiEjemplo.DTOs.Cliente;
@@ -165,25 +166,34 @@ namespace ApiEjemplo.Controllers
         [HttpPost]
         public async Task<IActionResult> Create([FromBody] ClienteCreateDTO dto)
         {
-            var usuarioExiste = await _context.Usuarios
-                .AnyAsync(u => u.usuario_id == dto.usuario_id);
+            var usuario = await _context.Usuarios
+                .FirstOrDefaultAsync(u => u.usuario_id == dto.usuario_id);
 
-            if (!usuarioExiste)
+            if (usuario == null)
                 return BadRequest("El usuario asociado no existe");
+
+            // Reintento tras perder la respuesta: el cliente ya se había guardado, no duplicarlo
+            var yaGuardado = await _context.Clientes
+                .Where(c => c.usuario_id == dto.usuario_id)
+                .Select(c => (int?)c.cliente_id)
+                .FirstOrDefaultAsync();
+            if (yaGuardado != null)
+                return Conflict(new { message = $"Este cliente ya quedó registrado con el número {yaGuardado}. Búscalo en Consultar cliente." });
 
             // MONEYPINE-FIX: el alta guardaba solo unos cuantos campos y el resto
             // había que volver a capturarlo editando el cliente (PUT)
             var cliente = new Cliente
             {
                 usuario_id = dto.usuario_id,
-                tipo_cliente = dto.tipo_cliente,
+                tipo_cliente = ValoresClienteHelper.TipoCliente(dto.tipo_cliente),
                 ruta_vinculacion = dto.ruta_vinculacion,
                 permitir_acceso_web = dto.permitir_acceso_web ?? false,
 
                 apellido_materno = dto.apellido_materno,
-                apellido_paterno = dto.apellido_paterno,
-                sexo = dto.sexo,
-                estado_civil = dto.estado_civil,
+                // La pantalla anterior solo lo mandaba en el usuario; "-" es su relleno para vacío
+                apellido_paterno = dto.apellido_paterno ?? (usuario.apellido == "-" ? null : usuario.apellido),
+                sexo = ValoresClienteHelper.Sexo(dto.sexo),
+                estado_civil = ValoresClienteHelper.EstadoCivil(dto.estado_civil),
                 lugar_nacimiento = dto.lugar_nacimiento,
                 no_dependientes = dto.no_dependientes,
                 telefono_oficina = dto.telefono_oficina,
@@ -220,13 +230,19 @@ namespace ApiEjemplo.Controllers
             };
 
             _context.Clientes.Add(cliente);
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex) when (DatoDemasiadoLargo(ex) is string mensaje)
+            {
+                return BadRequest(new { message = mensaje });
+            }
 
             cliente.clave_cliente = $"MP-{cliente.cliente_id.ToString().PadLeft(5, '0')}";
             await _context.SaveChangesAsync();
 
-            var usuario = await _context.Usuarios.FindAsync(dto.usuario_id);
-            var nombre = usuario != null ? $"{usuario.nombre} {usuario.apellido}" : $"Cliente #{cliente.cliente_id}";
+            var nombre = $"{usuario.nombre} {usuario.apellido}";
 
             await _notificationService.CreateNotification(
                 1,
@@ -258,16 +274,19 @@ namespace ApiEjemplo.Controllers
             if (cliente == null)
                 return NotFound("Cliente no encontrado");
 
+            var paternoAntes = cliente.apellido_paterno;
+            var maternoAntes = cliente.apellido_materno;
+
             cliente.usuario_id = dto.usuario_id;
-            cliente.tipo_cliente = dto.tipo_cliente ?? cliente.tipo_cliente;
+            cliente.tipo_cliente = ValoresClienteHelper.TipoCliente(dto.tipo_cliente) ?? cliente.tipo_cliente;
             cliente.ruta_vinculacion = dto.ruta_vinculacion ?? cliente.ruta_vinculacion;
             if (dto.permitir_acceso_web.HasValue)
                 cliente.permitir_acceso_web = dto.permitir_acceso_web.Value;
 
             cliente.apellido_materno = dto.apellido_materno ?? cliente.apellido_materno;
             cliente.apellido_paterno = dto.apellido_paterno ?? cliente.apellido_paterno;
-            cliente.sexo = dto.sexo ?? cliente.sexo;
-            cliente.estado_civil = dto.estado_civil ?? cliente.estado_civil;
+            cliente.sexo = ValoresClienteHelper.Sexo(dto.sexo) ?? cliente.sexo;
+            cliente.estado_civil = ValoresClienteHelper.EstadoCivil(dto.estado_civil) ?? cliente.estado_civil;
             cliente.lugar_nacimiento = dto.lugar_nacimiento ?? cliente.lugar_nacimiento;
             if (dto.no_dependientes.HasValue)
                 cliente.no_dependientes = dto.no_dependientes;
@@ -301,21 +320,55 @@ namespace ApiEjemplo.Controllers
             cliente.empresa_telefono_celular = dto.empresa_telefono_celular ?? cliente.empresa_telefono_celular;
 
             // Actualizar datos del usuario asociado
-            if (dto.nombre != null || dto.apellido != null || dto.correo != null || dto.telefono != null)
+            if (dto.nombre != null || dto.apellido != null || dto.correo != null || dto.telefono != null
+                || dto.apellido_paterno != null || dto.apellido_materno != null)
             {
                 var usuario = await _context.Usuarios.FindAsync(cliente.usuario_id);
                 if (usuario != null)
                 {
                     if (dto.nombre != null) usuario.nombre = dto.nombre;
-                    if (dto.apellido != null) usuario.apellido = dto.apellido;
+                    usuario.apellido = dto.apellido ?? NombreHelper.SincronizarApellido(
+                        usuario.apellido, paternoAntes, maternoAntes,
+                        cliente.apellido_paterno, cliente.apellido_materno);
                     if (dto.correo != null) usuario.correo = dto.correo;
                     if (dto.telefono != null) usuario.telefono = dto.telefono;
                 }
             }
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException ex) when (DatoDemasiadoLargo(ex) is string mensaje)
+            {
+                return BadRequest(new { message = mensaje });
+            }
 
             return NoContent();
+        }
+
+        // MONEYPINE-FIX: varias columnas de cliente vienen del sistema anterior con tamaño
+        // limitado. Si un texto no cabe, MySQL rechaza todo el guardado y en producción solo
+        // se veía "Ocurrió un error inesperado": se dice cuál dato hay que acortar.
+        private static readonly Dictionary<string, string> EtiquetasCliente = new()
+        {
+            ["apellido_paterno"] = "Apellido paterno",
+            ["tel_celular"]      = "Teléfono celular",
+            ["calle"]            = "Calle",
+            ["numero_int"]       = "Número interior",
+            ["ref_calle1"]       = "Entre calles (primera)",
+            ["ref_calle2"]       = "Entre calles (segunda)",
+            ["ref_adicional"]    = "Referencia de ubicación / adicional",
+        };
+
+        private static string? DatoDemasiadoLargo(DbUpdateException ex)
+        {
+            if (ex.InnerException is not MySqlException { ErrorCode: MySqlErrorCode.DataTooLong } my)
+                return null;
+
+            // "Data too long for column 'ref_calle1' at row 1"
+            var columna = my.Message.Split('\'').ElementAtOrDefault(1) ?? "";
+            return $"El dato \"{EtiquetasCliente.GetValueOrDefault(columna, columna)}\" es demasiado largo. Acórtalo e intenta de nuevo.";
         }
 
         // ============================

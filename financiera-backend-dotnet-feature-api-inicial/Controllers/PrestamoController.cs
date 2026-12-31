@@ -398,6 +398,12 @@ namespace ApiEjemplo.Controllers
                     : Math.Round(primerPeriodo.abono_capital + primerPeriodo.interes_normal + primerPeriodo.interes_iva, 2))
                 : p.pago_mes;
 
+            // MONEYPINE-FIX: un solo domicilio para contrato, solicitud y pantallas de crédito.
+            // Antes se mezclaba direccion con num_ext y, si faltaba direccion, salía sin la calle
+            var domicilio = DomicilioHelper.Resolver(
+                p.Cliente?.direccion, p.Cliente?.calle, p.Cliente?.num_ext, p.Cliente?.numero_int);
+            static string? ONulo(string s) => s == "" ? null : s;
+
             return Ok(new {
                 p.prestamo_id,
                 p.cliente_id,
@@ -443,14 +449,16 @@ namespace ApiEjemplo.Controllers
                 curp             = p.Cliente != null ? p.Cliente.curp                : null,
                 rfc              = p.Cliente != null ? p.Cliente.rfc                 : null,
                 telefono         = p.Cliente != null ? p.Cliente.telefono_particular : null,
-                direccion        = p.Cliente != null ? p.Cliente.direccion           : null,
+                direccion        = ONulo(domicilio.texto),
+                calle            = ONulo(domicilio.calle),
+                num_ext          = ONulo(domicilio.num_ext),
+                numero_int       = ONulo(domicilio.numero_int),
                 colonia          = p.Cliente != null ? p.Cliente.colonia             : null,
                 // MONEYPINE-FIX: campos de domicilio extendidos para edición en CreditoDetalle
                 usuario_id       = p.Cliente != null ? p.Cliente.usuario_id          : (int?)null,
                 cp               = p.Cliente != null ? p.Cliente.cp                  : null,
                 estado_domicilio = p.Cliente != null ? p.Cliente.estado_domicilio    : null,
                 municipio        = p.Cliente != null ? p.Cliente.municipio           : null,
-                num_ext          = p.Cliente != null ? p.Cliente.num_ext             : null,
                 avales           = avalesData, // MONEYPINE-FIX: garantes del préstamo
                 administrado_en  = p.administrado_en ?? "SINF", // MONEYPINE-FIX: sistema fiscal del crédito
             });
