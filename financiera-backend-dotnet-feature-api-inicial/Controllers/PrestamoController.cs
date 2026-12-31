@@ -156,7 +156,7 @@ namespace ApiEjemplo.Controllers
 
             DateTime fechaBase;
             if (body?.fecha_apertura.HasValue == true)
-                fechaBase = TimeHelper.ConvertToMexicoTime(body.fecha_apertura.Value);
+                fechaBase = TimeHelper.FechaElegida(body.fecha_apertura.Value);
             else if (fechaManualmenteFijada)
                 fechaBase = prestamo.fecha_inicio; // Respeta lo que editó el admin en CreditoDetalle
             else
@@ -461,6 +461,26 @@ namespace ApiEjemplo.Controllers
                 municipio        = p.Cliente != null ? p.Cliente.municipio           : null,
                 avales           = avalesData, // MONEYPINE-FIX: garantes del préstamo
                 administrado_en  = p.administrado_en ?? "SINF", // MONEYPINE-FIX: sistema fiscal del crédito
+                p.fecha_inicio_manual,
+                // MONEYPINE-FIX: la pantalla del crédito edita estos datos, pero no se le devolvían:
+                // siempre los mostraba en 0 y al guardar los borraba
+                p.comision_apertura,
+                p.seguro_credito,
+                p.ing_semanal,
+                p.ing_otros,
+                p.ing_total,
+                p.g_alimento,
+                p.g_luz,
+                p.g_telefono,
+                p.g_transporte,
+                p.g_renta,
+                p.g_inversion,
+                p.g_creditos,
+                p.g_otros,
+                p.total_gasto,
+                p.total_disponible,
+                p.nombre_banco,
+                p.num_cuenta,
             });
         }
 
@@ -645,6 +665,25 @@ namespace ApiEjemplo.Controllers
             if (prestamo == null)
                 return NotFound("Préstamo no encontrado");
 
+            // ================================================================
+            // MONEYPINE-FIX: recalcular solo lo que depende de un dato que cambió
+            //
+            // La pantalla manda el crédito completo aunque solo se corrija la
+            // colonia. Antes cada guardado recalculaba todo: recorría las fechas
+            // 12 h, regresaba el saldo al monto original olvidando los pagos y
+            // cambiaba el moratorio de los créditos migrados.
+            // ================================================================
+            bool cambiaMonto = dto.monto != prestamo.monto;
+            bool cambiaPlazo = dto.plazo_meses != prestamo.plazo_meses;
+            bool cambiaForma = dto.forma_pago != prestamo.forma_pago;
+            bool cambiaCondiciones = cambiaMonto || cambiaPlazo || cambiaForma;
+            DateTime? nuevaCreacion = EdicionPrestamoHelper.FechaNueva(dto.fecha_creacion, prestamo.fecha_creacion);
+            DateTime? nuevoInicio   = EdicionPrestamoHelper.FechaNueva(dto.fecha_inicio, prestamo.fecha_inicio);
+            bool cambiaCalendario  = nuevoInicio.HasValue || cambiaForma;
+
+            if (cambiaCondiciones && (dto.monto <= 0 || dto.plazo_meses <= 0))
+                return BadRequest("El monto y el plazo deben ser mayores a cero.");
+
             // ================================
             // ACTUALIZAR CAMPOS PERMITIDOS
             // ================================
@@ -654,34 +693,36 @@ namespace ApiEjemplo.Controllers
             prestamo.estatus = dto.estatus;
             prestamo.forma_pago = dto.forma_pago;
 
+            // En los datos opcionales, null significa "sin cambio" (para borrar: 0 o texto vacío)
+
             // Comisión y seguro
-            prestamo.comision_apertura = dto.comision_apertura;
-            prestamo.seguro_credito    = dto.seguro_credito;
+            prestamo.comision_apertura = dto.comision_apertura ?? prestamo.comision_apertura;
+            prestamo.seguro_credito    = dto.seguro_credito    ?? prestamo.seguro_credito;
 
             // Ingresos
-            prestamo.ing_semanal = dto.ing_semanal;
-            prestamo.ing_otros   = dto.ing_otros;
-            prestamo.ing_total   = dto.ing_total;
+            prestamo.ing_semanal = dto.ing_semanal ?? prestamo.ing_semanal;
+            prestamo.ing_otros   = dto.ing_otros   ?? prestamo.ing_otros;
+            prestamo.ing_total   = dto.ing_total   ?? prestamo.ing_total;
 
             // Gastos
-            prestamo.g_alimento   = dto.g_alimento;
-            prestamo.g_luz        = dto.g_luz;
-            prestamo.g_telefono   = dto.g_telefono;
-            prestamo.g_transporte = dto.g_transporte;
-            prestamo.g_renta      = dto.g_renta;
-            prestamo.g_inversion  = dto.g_inversion;
-            prestamo.g_creditos   = dto.g_creditos;
-            prestamo.g_otros      = dto.g_otros;
-            prestamo.total_gasto      = dto.total_gasto;
-            prestamo.total_disponible = dto.total_disponible;
+            prestamo.g_alimento   = dto.g_alimento   ?? prestamo.g_alimento;
+            prestamo.g_luz        = dto.g_luz        ?? prestamo.g_luz;
+            prestamo.g_telefono   = dto.g_telefono   ?? prestamo.g_telefono;
+            prestamo.g_transporte = dto.g_transporte ?? prestamo.g_transporte;
+            prestamo.g_renta      = dto.g_renta      ?? prestamo.g_renta;
+            prestamo.g_inversion  = dto.g_inversion  ?? prestamo.g_inversion;
+            prestamo.g_creditos   = dto.g_creditos   ?? prestamo.g_creditos;
+            prestamo.g_otros      = dto.g_otros      ?? prestamo.g_otros;
+            prestamo.total_gasto      = dto.total_gasto      ?? prestamo.total_gasto;
+            prestamo.total_disponible = dto.total_disponible ?? prestamo.total_disponible;
 
             // Cuenta desembolso
-            prestamo.nombre_banco = dto.nombre_banco;
-            prestamo.num_cuenta   = dto.num_cuenta;
+            prestamo.nombre_banco = EdicionPrestamoHelper.TextoNuevo(dto.nombre_banco, prestamo.nombre_banco);
+            prestamo.num_cuenta   = EdicionPrestamoHelper.TextoNuevo(dto.num_cuenta, prestamo.num_cuenta);
 
             // MONEYPINE-FIX: fecha de creación editable
-            if (dto.fecha_creacion.HasValue)
-                prestamo.fecha_creacion = dto.fecha_creacion.Value;
+            if (nuevaCreacion.HasValue)
+                prestamo.fecha_creacion = nuevaCreacion.Value;
 
             // MONEYPINE-FIX: sistema fiscal
             if (dto.administrado_en != null)
@@ -695,25 +736,43 @@ namespace ApiEjemplo.Controllers
             // RECALCULAR DATOS FINANCIEROS
             // ================================
 
-            decimal mesesPlazoPut  = prestamo.forma_pago switch {
-                FormasPago.DIARIA      => prestamo.plazo_meses / 30m,
-                FormasPago.SEMANAL     => prestamo.plazo_meses / 4m,
-                FormasPago.QUINCENAL   => prestamo.plazo_meses / 2m,
-                FormasPago.CATORCENAL  => prestamo.plazo_meses * (14m / 30m),
-                _                      => prestamo.plazo_meses,
-            };
-            decimal interesTotalPut  = prestamo.monto * (prestamo.tasa_interes / 100m) * mesesPlazoPut;
-            decimal ivaRatePut       = (prestamo.iva.HasValue && prestamo.iva > 0) ? prestamo.iva.Value / 100m : 0m;
-            decimal ivaTotalPut      = interesTotalPut * ivaRatePut;
-            decimal capPorPagoPut    = Math.Round(prestamo.monto / prestamo.plazo_meses, 2);
-            decimal intPorPagoPut    = Math.Round(interesTotalPut / prestamo.plazo_meses, 2);
-            decimal ivaPorPagoPut    = Math.Round(ivaTotalPut / prestamo.plazo_meses, 2);
-            decimal _pagoBrutoPut    = capPorPagoPut + intPorPagoPut + ivaPorPagoPut;
-            prestamo.pago_mes        = _pagoBrutoPut % 1 > 0.001m ? Math.Ceiling(_pagoBrutoPut) : _pagoBrutoPut;
-            prestamo.monto_total     = prestamo.pago_mes * prestamo.plazo_meses;
+            if (cambiaCondiciones)
+            {
+                decimal mesesPlazoPut  = prestamo.forma_pago switch {
+                    FormasPago.DIARIA      => prestamo.plazo_meses / 30m,
+                    FormasPago.SEMANAL     => prestamo.plazo_meses / 4m,
+                    FormasPago.QUINCENAL   => prestamo.plazo_meses / 2m,
+                    FormasPago.CATORCENAL  => prestamo.plazo_meses * (14m / 30m),
+                    _                      => prestamo.plazo_meses,
+                };
+                decimal interesTotalPut  = prestamo.monto * (prestamo.tasa_interes / 100m) * mesesPlazoPut;
+                decimal ivaRatePut       = (prestamo.iva.HasValue && prestamo.iva > 0) ? prestamo.iva.Value / 100m : 0m;
+                decimal ivaTotalPut      = interesTotalPut * ivaRatePut;
+                decimal capPorPagoPut    = Math.Round(prestamo.monto / prestamo.plazo_meses, 2);
+                decimal intPorPagoPut    = Math.Round(interesTotalPut / prestamo.plazo_meses, 2);
+                decimal ivaPorPagoPut    = Math.Round(ivaTotalPut / prestamo.plazo_meses, 2);
+                decimal _pagoBrutoPut    = capPorPagoPut + intPorPagoPut + ivaPorPagoPut;
+                prestamo.pago_mes        = _pagoBrutoPut % 1 > 0.001m ? Math.Ceiling(_pagoBrutoPut) : _pagoBrutoPut;
+                prestamo.monto_total     = prestamo.pago_mes * prestamo.plazo_meses;
 
-            // SALDO INICIAL (capital puro, sin interés)
-            prestamo.saldo_actual = prestamo.monto;
+                prestamo.mora_diaria =
+                    Math.Round(prestamo.pago_mes * (prestamo.tasa_interes * 12m * 2m / 100m) / 360m, 2);
+            }
+
+            var periodosExistentes = await _context.PeriodosAmortizacion
+                .Where(p => p.prestamo_id == id)
+                .OrderBy(p => p.periodo)
+                .ToListAsync();
+
+            // El saldo solo se mueve si cambió el monto, y nunca olvida lo ya pagado o condonado
+            if (cambiaMonto && prestamo.estatus != EstatusPrestamo.LIQUIDADO)
+            {
+                decimal capitalPagado = await _context.Pagos
+                    .Where(p => p.prestamo_id == id && p.estatus == EstatusPago.APLICADO)
+                    .SumAsync(p => p.abono_capital);
+                prestamo.saldo_actual = Math.Max(0m,
+                    prestamo.monto - capitalPagado - periodosExistentes.Sum(p => p.capital_condonado));
+            }
 
             // MONEYPINE-FIX: calcular desplazamiento de fechas según forma_pago (igual que GenerarPeriodos)
             int freqDaysUpd = prestamo.forma_pago switch {
@@ -723,52 +782,47 @@ namespace ApiEjemplo.Controllers
                 FormasPago.QUINCENAL   => 15,
                 _                      => 0, // MENSUAL
             };
-            bool esMonthlyUpd = freqDaysUpd == 0;
+            DateTime DesdePrimerPago(int periodos) => freqDaysUpd == 0
+                ? prestamo.fecha_inicio.AddMonths(periodos)
+                : prestamo.fecha_inicio.AddDays((double)periodos * freqDaysUpd);
 
-            // MONEYPINE-FIX: fecha_inicio puede venir explícita del DTO (campo "Fecha primer pago")
-            if (dto.fecha_inicio.HasValue)
+            if (nuevoInicio.HasValue)
             {
-                prestamo.fecha_inicio = dto.fecha_inicio.Value;
+                prestamo.fecha_inicio = nuevoInicio.Value;
                 // Editarla a mano tambien la marca como manual, para que una
                 // aprobacion posterior no la sobrescriba con el dia de apertura
                 prestamo.fecha_inicio_manual = true;
+
+                if (periodosExistentes.Count == 0)
+                    prestamo.fecha_proximo_pago = prestamo.fecha_inicio;
             }
-            else
-                prestamo.fecha_inicio = esMonthlyUpd
-                    ? prestamo.fecha_creacion.AddMonths(1)
-                    : prestamo.fecha_creacion.AddDays(freqDaysUpd);
 
-            prestamo.fecha_fin = esMonthlyUpd
-                ? prestamo.fecha_inicio.AddMonths(prestamo.plazo_meses - 1)
-                : prestamo.fecha_inicio.AddDays((double)(prestamo.plazo_meses - 1) * freqDaysUpd);
-
-            prestamo.fecha_proximo_pago = prestamo.fecha_inicio;
-
-            prestamo.mora_diaria =
-                Math.Round(prestamo.pago_mes * (prestamo.tasa_interes * 12m * 2m / 100m) / 360m, 2);
+            // En un crédito liquidado, fecha_fin es el día en que se liquidó
+            if ((cambiaCalendario || cambiaPlazo) && prestamo.estatus != EstatusPrestamo.LIQUIDADO)
+                prestamo.fecha_fin = DesdePrimerPago(prestamo.plazo_meses - 1);
 
             // MONEYPINE-FIX: actualizar fechas de periodos usando fecha_inicio como ancla
             // Periodo i: vence en fecha_inicio + (i-1)*freq; inicia en fecha_inicio + (i-2)*freq
-            var periodosExistentes = await _context.PeriodosAmortizacion
-                .Where(p => p.prestamo_id == id)
-                .OrderBy(p => p.periodo)
-                .ToListAsync();
-
-            if (periodosExistentes.Any())
+            if (cambiaCalendario)
             {
                 foreach (var p in periodosExistentes)
                 {
-                    p.fecha_vencimiento = esMonthlyUpd
-                        ? prestamo.fecha_inicio.AddMonths(p.periodo - 1)
-                        : prestamo.fecha_inicio.AddDays((double)(p.periodo - 1) * freqDaysUpd);
-                    p.fecha_inicio = esMonthlyUpd
-                        ? prestamo.fecha_inicio.AddMonths(p.periodo - 2)
-                        : prestamo.fecha_inicio.AddDays((double)(p.periodo - 2) * freqDaysUpd);
-                    _context.PeriodosAmortizacion.Update(p);
+                    p.fecha_vencimiento = DesdePrimerPago(p.periodo - 1);
+                    p.fecha_inicio      = DesdePrimerPago(p.periodo - 2);
                 }
             }
 
+            await using var tx = await _context.Database.BeginTransactionAsync();
             await _context.SaveChangesAsync();
+
+            // Con otras fechas, monto o moratorio hay que volver a aplicar los pagos: de ahí salen
+            // el saldo, el próximo pago, los días de mora y si está ACTIVO o ATRASADO. Los demás
+            // estatus los decide una persona y no se tocan.
+            bool estaVigente = prestamo.estatus is EstatusPrestamo.ACTIVO or EstatusPrestamo.ATRASADO;
+            if (estaVigente && periodosExistentes.Count > 0 && (cambiaCalendario || cambiaCondiciones))
+                await _motorRecalculo.Reconstruir(id);
+
+            await tx.CommitAsync();
 
             await _notificationService.CreateNotification(
                 1,
