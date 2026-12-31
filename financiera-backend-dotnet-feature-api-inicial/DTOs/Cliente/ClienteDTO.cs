@@ -1,3 +1,5 @@
+using ApiEjemplo.Helpers;
+
 namespace ApiEjemplo.DTOs.Cliente
 {
     public class ClienteDTO
@@ -36,6 +38,9 @@ namespace ApiEjemplo.DTOs.Cliente
         public string? num_ext             { get; set; }
         public string? calle               { get; set; }
         public string? numero_int          { get; set; }
+        // Domicilio ya resuelto entre direccion y calle/números: es el que se debe mostrar.
+        // Los de arriba van como están en la BD (los usa la versión anterior de la ficha).
+        public DomicilioHelper.Domicilio domicilio => DomicilioHelper.Resolver(direccion, calle, num_ext, numero_int);
         public string? ref_calle1          { get; set; }
         public string? ref_calle2          { get; set; }
         public string? ref_adicional       { get; set; }
