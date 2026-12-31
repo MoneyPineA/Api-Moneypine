@@ -16,6 +16,8 @@ namespace ApiEjemplo.DTOs.Prestamo
         // ── Ruta vinculada (actualiza el Cliente) ──
         public string? ruta_vinculacion { get; set; }
 
+        // De aquí en adelante, null conserva lo guardado (0 o texto vacío lo borra)
+
         // ── Comisión y seguro ──
         public decimal? comision_apertura { get; set; }
         public decimal? seguro_credito { get; set; }
